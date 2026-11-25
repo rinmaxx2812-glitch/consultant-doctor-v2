@@ -1,7 +1,7 @@
 const SIGNALING_URL =
     window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
         ? 'http://localhost:3001'
-        : 'https://shore-escapade-refurnish.ngrok-free.dev';
+        : 'https://consultant-dr.vercel.app';
 const socket = io(SIGNALING_URL, { autoConnect: true });
 
 const RTC_CONFIG = {

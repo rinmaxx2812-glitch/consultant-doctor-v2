@@ -5,7 +5,7 @@ const ConsultantSync = (() => {
     const SIGNALING_URL =
     window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
         ? 'http://localhost:3001'
-        : 'https://shore-escapade-refurnish.ngrok-free.dev';
+        : 'https://consultant-dr.vercel.app';
 
     const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL_NAME) : null;
     const socket = typeof io !== 'undefined' ? io(SIGNALING_URL, { autoConnect: true }) : null;
