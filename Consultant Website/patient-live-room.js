@@ -1,7 +1,4 @@
-const SIGNALING_URL =
-    window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
-        ? 'http://localhost:3001'
-        : 'https://consultant-dr.vercel.app';
+const SIGNALING_URL = window.location.origin;
 const socket = io(SIGNALING_URL, { autoConnect: true });
 
 const RTC_CONFIG = {
@@ -10,6 +7,20 @@ const RTC_CONFIG = {
         { urls: 'stun:stun1.l.google.com:19302' }
     ]
 };
+
+async function loadTurnConfig() {
+    try {
+        const res = await fetch('/api/turn-config');
+        const data = await res.json();
+        if (data && data.ok && Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+            RTC_CONFIG.iceServers = data.iceServers;
+        }
+    } catch (err) {
+        console.warn('Using default STUN config:', err);
+    }
+}
+
+loadTurnConfig();
 
 const currentPatient = ConsultantSync.getCurrentPatient();
 
@@ -33,10 +44,10 @@ patientAvatar.textContent = patientName
     .split(' ')
     .filter(Boolean)
     .slice(0, 2)
-    .map(w => w[0].toUpperCase())
+    .map((w) => w[0].toUpperCase())
     .join('') || 'PT';
 
-// Chat State Sync
+// Chat State Sync (XSS-safe DOM rendering)
 const chatMessages = document.getElementById('chatMessages');
 const chatForm = document.getElementById('chatForm');
 const chatInput = document.getElementById('chatInput');
@@ -45,14 +56,22 @@ function renderPatientChats() {
     const msgs = ConsultantSync.getChats(patientId);
     chatMessages.innerHTML = '';
 
-    msgs.forEach(msg => {
+    msgs.forEach((msg) => {
         const row = document.createElement('div');
         row.className = `msg-row ${msg.sender}`;
 
         const bubble = document.createElement('div');
         bubble.className = 'msg-bubble';
-        bubble.innerHTML = `<p>${msg.text}</p><span class="msg-time">${msg.time}</span>`;
 
+        const p = document.createElement('p');
+        p.textContent = msg.text;
+
+        const timeSpan = document.createElement('span');
+        timeSpan.className = 'msg-time';
+        timeSpan.textContent = msg.time;
+
+        bubble.appendChild(p);
+        bubble.appendChild(timeSpan);
         row.appendChild(bubble);
         chatMessages.appendChild(row);
     });
@@ -72,7 +91,7 @@ chatForm.addEventListener('submit', (e) => {
     chatInput.value = '';
 });
 
-document.querySelectorAll('.chip-btn').forEach(btn => {
+document.querySelectorAll('.chip-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
         sendPatientMessage(btn.dataset.msg);
     });
@@ -159,11 +178,41 @@ function hidePatientIncoming() {
     patientIncomingBox.style.display = 'none';
 }
 
+function hidePatientPlaceholder() {
+    if (placeholderTitle) placeholderTitle.style.display = 'none';
+    if (placeholderDesc) placeholderDesc.style.display = 'none';
+    if (iconRing) iconRing.style.display = 'none';
+}
+
+function showPatientPlaceholder(titleText, descText, iconHtml = '<i class="fa-solid fa-user-doctor"></i>', isActive = false) {
+    if (iconRing) {
+        iconRing.style.display = '';
+        iconRing.className = isActive ? 'icon-ring active-ring' : 'icon-ring';
+        iconRing.innerHTML = iconHtml;
+    }
+    if (placeholderTitle) {
+        placeholderTitle.style.display = '';
+        placeholderTitle.textContent = titleText;
+    }
+    if (placeholderDesc) {
+        placeholderDesc.style.display = '';
+        placeholderDesc.textContent = descText;
+    }
+}
+
+function getUserMediaSafe(constraints) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        return Promise.reject(new Error('MediaDevices unavailable (HTTPS required)'));
+    }
+    return navigator.mediaDevices.getUserMedia(constraints);
+}
+
 let stream = null;
 let pc = null;
 let pendingIce = [];
 let incomingUseVideo = true;
 let queuedOffer = null;
+let waitingForDoctorOffer = false;
 let timerId = null;
 let sec = 0;
 let micMuted = false;
@@ -211,30 +260,28 @@ function setupMediaUI(useVideo, titleText, descText) {
         pipPreview.classList.add('visible');
         btnCam.classList.remove('muted');
         btnCam.innerHTML = '<i class="fa-solid fa-camera"></i><span>Cam On</span>';
-
-        iconRing.className = 'icon-ring active-ring';
-        iconRing.innerHTML = '<i class="fa-solid fa-video"></i>';
     } else {
         pipPreview.classList.remove('visible');
-        iconRing.className = 'icon-ring active-ring';
-        iconRing.innerHTML = '<i class="fa-solid fa-phone-volume"></i>';
     }
 
-    placeholderTitle.textContent = titleText;
-    placeholderDesc.textContent = descText;
+    showPatientPlaceholder(
+        titleText,
+        descText,
+        useVideo ? '<i class="fa-solid fa-video"></i>' : '<i class="fa-solid fa-phone-volume"></i>',
+        true
+    );
 }
 
 function initPeerConnection(useVideo) {
     if (pc) {
-        pc.close();
-        pc = null;
+        return pc;
     }
     pendingIce = [];
 
     const connection = new RTCPeerConnection(RTC_CONFIG);
 
     if (stream) {
-        stream.getTracks().forEach(t => connection.addTrack(t, stream));
+        stream.getTracks().forEach((t) => connection.addTrack(t, stream));
     }
 
     connection.onicecandidate = (event) => {
@@ -247,18 +294,23 @@ function initPeerConnection(useVideo) {
     };
 
     connection.ontrack = (event) => {
-        const [remoteStream] = event.streams;
+        const remoteStream = (event.streams && event.streams[0]) || new MediaStream([event.track]);
         if (!remoteStream) return;
-        if (remoteVideo && useVideo) {
+        if (remoteVideo && (useVideo || event.track.kind === 'video')) {
             remoteVideo.srcObject = remoteStream;
+            remoteVideo.style.display = 'block';
+            remoteVideo.play().catch(() => {});
+            hidePatientPlaceholder();
         }
         remoteAudioEl.srcObject = remoteStream;
         remoteAudioEl.play().catch(() => {});
 
-        placeholderTitle.textContent = useVideo
-            ? 'Video Call Connected with Dr. La Yaung'
-            : 'Phone Call Connected with Dr. La Yaung';
-        placeholderDesc.textContent = 'Live audio/video stream active.';
+        if (placeholderTitle && placeholderTitle.style.display !== 'none') {
+            placeholderTitle.textContent = useVideo
+                ? 'Video Call Connected with Dr. La Yaung'
+                : 'Phone Call Connected with Dr. La Yaung';
+            placeholderDesc.textContent = 'Live audio/video stream active.';
+        }
     };
 
     connection.onconnectionstatechange = () => {
@@ -283,21 +335,18 @@ async function flushPatientIce() {
     }
 }
 
-// Patient calls Doctor -> waits for Doctor to accept
 async function beginCall(useVideo) {
     hangUpCall(false);
     hidePatientIncoming();
     incomingUseVideo = useVideo;
 
     btnEndCall.disabled = false;
-    iconRing.className = 'icon-ring active-ring';
-    iconRing.innerHTML = useVideo
-        ? '<i class="fa-solid fa-video"></i>'
-        : '<i class="fa-solid fa-phone-volume"></i>';
-    placeholderTitle.textContent = useVideo
-        ? 'Calling Dr. La Yaung (Video)...'
-        : 'Calling Dr. La Yaung (Phone)...';
-    placeholderDesc.textContent = 'Waiting for Dr. La Yaung to accept...';
+    showPatientPlaceholder(
+        useVideo ? 'Calling Dr. La Yaung (Video)...' : 'Calling Dr. La Yaung (Phone)...',
+        'Waiting for Dr. La Yaung to accept...',
+        useVideo ? '<i class="fa-solid fa-video"></i>' : '<i class="fa-solid fa-phone-volume"></i>',
+        true
+    );
 
     socket.emit('call-request', {
         roomId,
@@ -306,11 +355,11 @@ async function beginCall(useVideo) {
     });
 }
 
-// Doctor accepted -> Patient acquires media & sends WebRTC offer
 socket.on('call-accepted', async ({ withVideo }) => {
     const useVideo = typeof withVideo === 'boolean' ? withVideo : incomingUseVideo;
+    waitingForDoctorOffer = false;
     try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: useVideo, audio: true });
+        stream = await getUserMediaSafe({ video: useVideo, audio: true });
         setupMediaUI(
             useVideo,
             `Connecting ${useVideo ? 'Video' : 'Phone'} Call...`,
@@ -329,7 +378,7 @@ socket.on('call-accepted', async ({ withVideo }) => {
         startCallTimer();
     } catch (err) {
         hangUpCall(true);
-        alert('Camera/Microphone ခွင့်ပြုချက် (Permission) မရရှိပါ။ Browser settings တွင် Allow ပြုလုပ်ပေးပါ။');
+        alert('Camera/Microphone ခွင့်ပြုချက် (Permission) မရရှိပါ သို့မဟုတ် HTTPS လိုအပ်ပါသည်။');
     }
 });
 
@@ -338,7 +387,6 @@ socket.on('call-declined', () => {
     alert('ဆရာဝန်ဘက်မှ ခေါ်ဆိုမှုကို ငြင်းပယ်လိုက်ပါသည်။');
 });
 
-// Doctor calls Patient -> show Accept / Decline prompt
 socket.on('call-request', ({ withVideo, callerName }) => {
     incomingUseVideo = Boolean(withVideo);
     const modeLabel = incomingUseVideo ? 'Video Call' : 'Phone Call';
@@ -350,7 +398,10 @@ socket.on('call-request', ({ withVideo, callerName }) => {
 
 async function completeIncomingOffer(offer, useVideo) {
     try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: useVideo, audio: true });
+        waitingForDoctorOffer = false;
+        if (!stream) {
+            stream = await getUserMediaSafe({ video: useVideo, audio: true });
+        }
         setupMediaUI(
             useVideo,
             useVideo ? 'Video Call Connected with Dr. La Yaung' : 'Phone Call Connected with Dr. La Yaung',
@@ -374,34 +425,38 @@ async function completeIncomingOffer(offer, useVideo) {
 
 patientAcceptCallBtn.addEventListener('click', async () => {
     hidePatientIncoming();
-    socket.emit('call-accepted', {
-        roomId,
-        withVideo: incomingUseVideo
-    });
+    waitingForDoctorOffer = true;
 
     if (queuedOffer) {
         const offerToUse = queuedOffer;
         queuedOffer = null;
         await completeIncomingOffer(offerToUse, incomingUseVideo);
-    } else {
-        try {
-            stream = await navigator.mediaDevices.getUserMedia({ video: incomingUseVideo, audio: true });
-            setupMediaUI(
-                incomingUseVideo,
-                `${incomingUseVideo ? 'Video' : 'Phone'} Call Accepted`,
-                'Waiting for doctor stream...'
-            );
-            initPeerConnection(incomingUseVideo);
-            startCallTimer();
-        } catch (err) {
-            alert('Camera/Microphone ခွင့်ပြုချက် လိုအပ်ပါသည်။');
-        }
+        return;
+    }
+
+    try {
+        stream = await getUserMediaSafe({ video: incomingUseVideo, audio: true });
+        setupMediaUI(
+            incomingUseVideo,
+            `${incomingUseVideo ? 'Video' : 'Phone'} Call Accepted`,
+            'Waiting for Dr. La Yaung media offer...'
+        );
+        initPeerConnection(incomingUseVideo);
+        startCallTimer();
+        socket.emit('call-accepted', {
+            roomId,
+            withVideo: incomingUseVideo
+        });
+    } catch (err) {
+        waitingForDoctorOffer = false;
+        alert('Camera/Microphone ခွင့်ပြုချက် လိုအပ်ပါသည်။');
     }
 });
 
 patientDeclineCallBtn.addEventListener('click', () => {
     hidePatientIncoming();
     queuedOffer = null;
+    waitingForDoctorOffer = false;
     socket.emit('call-declined', { roomId });
 });
 
@@ -409,14 +464,8 @@ socket.on('webrtc-offer', async ({ offer, withVideo }) => {
     if (!offer) return;
     const useVideo = typeof withVideo === 'boolean' ? withVideo : incomingUseVideo;
 
-    if (pc && stream) {
-        await pc.setRemoteDescription(new RTCSessionDescription(offer));
-        await flushPatientIce();
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        socket.emit('webrtc-answer', { roomId, answer });
-    } else if (patientIncomingBox.style.display === 'block') {
-        queuedOffer = offer;
+    if (waitingForDoctorOffer || (pc && stream)) {
+        await completeIncomingOffer(offer, useVideo);
     } else {
         queuedOffer = offer;
         incomingUseVideo = useVideo;
@@ -449,12 +498,14 @@ socket.on('webrtc-ice-candidate', async ({ candidate }) => {
 socket.on('end-call', () => {
     hidePatientIncoming();
     queuedOffer = null;
+    waitingForDoctorOffer = false;
     hangUpCall(false);
 });
 
 socket.on('peer-left', () => {
     hidePatientIncoming();
     queuedOffer = null;
+    waitingForDoctorOffer = false;
     if (pc) {
         hangUpCall(false);
     }
@@ -463,6 +514,7 @@ socket.on('peer-left', () => {
 function hangUpCall(notifyPeer = true) {
     hidePatientIncoming();
     queuedOffer = null;
+    waitingForDoctorOffer = false;
 
     if (notifyPeer && roomId) {
         socket.emit('end-call', { roomId });
@@ -475,11 +527,14 @@ function hangUpCall(notifyPeer = true) {
     pendingIce = [];
 
     if (stream) {
-        stream.getTracks().forEach(t => t.stop());
+        stream.getTracks().forEach((t) => t.stop());
         stream = null;
     }
     localVideo.srcObject = null;
-    if (remoteVideo) remoteVideo.srcObject = null;
+    if (remoteVideo) {
+        remoteVideo.srcObject = null;
+        remoteVideo.style.display = '';
+    }
     remoteAudioEl.srcObject = null;
     pipPreview.classList.remove('visible');
 
@@ -489,10 +544,12 @@ function hangUpCall(notifyPeer = true) {
     btnMic.classList.remove('muted');
     btnCam.classList.remove('muted');
 
-    iconRing.className = 'icon-ring';
-    iconRing.innerHTML = '<i class="fa-solid fa-user-doctor"></i>';
-    placeholderTitle.textContent = 'Dr. La Yaung is Ready';
-    placeholderDesc.textContent = 'Video Call သို့မဟုတ် Phone Call ခလုတ်ကို နှိပ်၍ တိုက်ရိုက်ခေါ်ဆိုနိုင်ပါသည်';
+    showPatientPlaceholder(
+        'Dr. La Yaung is Ready',
+        'Video Call သို့မဟုတ် Phone Call ခလုတ်ကို နှိပ်၍ တိုက်ရိုက်ခေါ်ဆိုနိုင်ပါသည်',
+        '<i class="fa-solid fa-user-doctor"></i>',
+        false
+    );
 
     stopCallTimer();
 }
@@ -504,7 +561,7 @@ btnEndCall.addEventListener('click', () => hangUpCall(true));
 btnMic.addEventListener('click', () => {
     if (!stream) return;
     micMuted = !micMuted;
-    stream.getAudioTracks().forEach(t => (t.enabled = !micMuted));
+    stream.getAudioTracks().forEach((t) => (t.enabled = !micMuted));
     btnMic.classList.toggle('muted', micMuted);
     btnMic.innerHTML = micMuted
         ? '<i class="fa-solid fa-microphone-slash"></i><span>Muted</span>'
@@ -514,7 +571,7 @@ btnMic.addEventListener('click', () => {
 btnCam.addEventListener('click', () => {
     if (!stream) return;
     camOff = !camOff;
-    stream.getVideoTracks().forEach(t => (t.enabled = !camOff));
+    stream.getVideoTracks().forEach((t) => (t.enabled = !camOff));
     btnCam.classList.toggle('muted', camOff);
     pipPreview.classList.toggle('visible', !camOff);
     btnCam.innerHTML = camOff

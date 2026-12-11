@@ -6,23 +6,20 @@
     <title>Contact Us | Consultant Doctor</title>
     <link rel="shortcut icon" href="./logo copy.png" type="image/x-icon">
     <link rel="stylesheet" href="contact.css">
-    <!-- Google Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    <!-- Font Awesome Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
 </head>
 <body>
 
-    <!-- ================= HEADER ================= -->
     <header class="navbar">
         <div class="container nav-container">
-            <a href="page_index.html" class="logo">
+            <a href="index.html" class="logo">
                 <div class="medical-logo"></div>
                 <span class="logo-text">Consultant <strong>Doctor</strong></span>
             </a>
 
             <nav class="nav-links">
-                <a href="page_index.html">Home</a>
+                <a href="index.html">Home</a>
                 <a href="patient-info.html">Live Room</a>
                 <a href="contact.html" class="active">Contact</a>
                 <a href="about_us.html">About Us</a>
@@ -34,28 +31,24 @@
         </div>
     </header>
 
-    <!-- ================= CONTACT SECTION ================= -->
     <section id="connect" class="contact-section">
         <div class="bg-dots"></div>
 
         <div class="container">
-            <!-- Section Header -->
             <div class="section-heading">
                 <span class="badge-tag"><i class="fa-solid fa-headset"></i> Get In Touch</span>
                 <h1>Connect With <strong>Consultant Doctor</strong></h1>
                 <p>ဆေးကုသမှုဆိုင်ရာ မေးမြန်းလိုသည်များ၊ KPay ငွေပေးချေမှု အကူအညီနှင့် အထွေထွေဆက်သွယ်ရန် ဤနေရာမှတစ်ဆင့် ဆက်သွယ်နိုင်ပါသည်။</p>
             </div>
 
-            <!-- Main Contact Grid -->
             <div class="contact-grid">
-                <!-- Left: Contact Info Cards -->
                 <div class="info-column">
                     <div class="info-card">
                         <div class="icon-box blue">
                             <i class="fa-solid fa-location-dot"></i>
                         </div>
                         <div>
-                            <h3>Clinic & Office Address</h3>
+                            <h3>Clinic &amp; Office Address</h3>
                             <p>Shwegondaing street, Bahan Township,Yangon</p>
                         </div>
                     </div>
@@ -65,7 +58,7 @@
                             <i class="fa-solid fa-phone-volume"></i>
                         </div>
                         <div>
-                            <h3>Phone & KPay Support</h3>
+                            <h3>Phone &amp; KPay Support</h3>
                             <p class="mono">+95 9 688 439 797</p>
                             <small>KPay Account: MG Kaung • Fee: 10,000 MMK</small>
                         </div>
@@ -78,14 +71,14 @@
                         <div>
                             <h3>Email Address</h3>
                             <p class="mono">layaung287042@gmail.com</p>
-                            <small>Doctor & Admin Support Desk</small>
+                            <small>Doctor &amp; Admin Support Desk</small>
                         </div>
                     </div>
 
                     <div class="hours-card">
                         <div class="hours-top">
                             <i class="fa-regular fa-clock"></i>
-                            <strong>Consultation & Support Hours</strong>
+                            <strong>Consultation &amp; Support Hours</strong>
                         </div>
                         <div class="hours-row">
                             <span>Monday – Saturday</span>
@@ -97,18 +90,18 @@
                         </div>
                     </div>
                 </div>
+
                 <div class="contact-illustration-card">
                     <img src="./doctor photo2.jpg" alt="Contact Image">
-                    
                 </div>
-            </section>
+            </div>
+        </div>
+    </section>
 
-               
-    <!-- ================= FOOTER ================= -->
     <footer class="footer">
         <div class="container footer-grid">
             <div class="footer-brand">
-                <a href="page_index.html" class="logo">
+                <a href="index.html" class="logo">
                     <div class="medical-logo"></div>
                     <span class="logo-text">Consultant <strong>Doctor</strong></span>
                 </a>
@@ -120,7 +113,7 @@
             <div class="footer-links">
                 <h4>Quick Links</h4>
                 <ul>
-                    <li><a href="page_index.html">Home</a></li>
+                    <li><a href="index.html">Home</a></li>
                     <li><a href="patient-info.html">Live Room</a></li>
                     <li><a href="contact.html">Contact</a></li>
                     <li><a href="about_us.html">About Us</a></li>
@@ -128,7 +121,7 @@
             </div>
 
             <div class="footer-contact">
-                <h4>Contact & Address</h4>
+                <h4>Contact &amp; Address</h4>
                 <ul>
                     <li>
                         <i class="fa-solid fa-location-dot"></i>
@@ -157,19 +150,5 @@
             </div>
         </div>
     </footer>
-
-    <script>
-        const contactForm = document.getElementById('contactForm');
-        const contactStatus = document.getElementById('contactStatus');
-
-        contactForm.addEventListener('submit', (e) => {
-            e.preventDefault();
-            const name = document.getElementById('fullName').value.trim();
-
-            contactStatus.className = 'contact-status success';
-            contactStatus.innerHTML = `<i class="fa-solid fa-circle-check"></i> ကျေးဇူးတင်ပါတယ် <strong>${name}</strong>။ သင့်မက်ဆေ့ချ်ကို လက်ခံရရှိပါပြီ။`;
-            contactForm.reset();
-        });
-    </script>
 </body>
 </html>

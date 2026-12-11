@@ -1,10 +1,8 @@
 if (sessionStorage.getItem('consultant_admin_auth') !== 'true') {
     window.location.href = 'login.html';
 }
-const SIGNALING_URL =
-    window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
-        ? 'http://localhost:3001'
-        : 'https://consultant-dr.vercel.app';
+
+const SIGNALING_URL = window.location.origin;
 const socket = io(SIGNALING_URL, { autoConnect: true });
 
 const RTC_CONFIG = {
@@ -13,6 +11,20 @@ const RTC_CONFIG = {
         { urls: 'stun:stun1.l.google.com:19302' }
     ]
 };
+
+async function loadTurnConfig() {
+    try {
+        const res = await fetch('/api/turn-config');
+        const data = await res.json();
+        if (data && data.ok && Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+            RTC_CONFIG.iceServers = data.iceServers;
+        }
+    } catch (err) {
+        console.warn('Using default STUN config:', err);
+    }
+}
+
+loadTurnConfig();
 
 const initialState = ConsultantSync.loadState();
 let currentPatientId = initialState.currentPatientId || 'p_demo_1';
@@ -60,7 +72,7 @@ if (!remoteAudioEl) {
     document.body.appendChild(remoteAudioEl);
 }
 
-// Incoming Call UI (HTML မပြင်ဘဲ JS မှ အလိုအလျောက် ဖန်တီးထည့်ပေးသည်)
+// Incoming Call UI
 const incomingCallBox = document.createElement('div');
 incomingCallBox.id = 'incomingCallBox';
 incomingCallBox.style.cssText = `
@@ -105,6 +117,28 @@ function showIncomingPrompt(title, sub) {
 
 function hideIncomingPrompt() {
     incomingCallBox.style.display = 'none';
+}
+
+function hideCallPlaceholder() {
+    if (placeholderTitle) placeholderTitle.style.display = 'none';
+    if (placeholderSub) placeholderSub.style.display = 'none';
+    if (placeholderIcon) placeholderIcon.style.display = 'none';
+}
+
+function showCallPlaceholder(titleText, subText, iconHtml = '<i class="fa-solid fa-user-injured"></i>', isRinging = false) {
+    if (placeholderIcon) {
+        placeholderIcon.style.display = '';
+        placeholderIcon.className = isRinging ? 'placeholder-icon ringing' : 'placeholder-icon';
+        placeholderIcon.innerHTML = iconHtml;
+    }
+    if (placeholderTitle) {
+        placeholderTitle.style.display = '';
+        placeholderTitle.textContent = titleText;
+    }
+    if (placeholderSub) {
+        placeholderSub.style.display = '';
+        placeholderSub.textContent = subText;
+    }
 }
 
 function getRoomIdForPatient(patientId) {
@@ -287,17 +321,16 @@ function setupDoctorMediaUI(withVideo, titleText, subText) {
         pipBox.classList.add('visible');
         btnToggleCam.classList.remove('muted-state');
         btnToggleCam.innerHTML = '<i class="fa-solid fa-camera"></i><span>Cam On</span>';
-
-        placeholderIcon.className = 'placeholder-icon ringing';
-        placeholderIcon.innerHTML = '<i class="fa-solid fa-video"></i>';
     } else {
         pipBox.classList.remove('visible');
-        placeholderIcon.className = 'placeholder-icon ringing';
-        placeholderIcon.innerHTML = '<i class="fa-solid fa-phone-volume"></i>';
     }
 
-    placeholderTitle.textContent = titleText;
-    placeholderSub.textContent = subText;
+    showCallPlaceholder(
+        titleText,
+        subText,
+        withVideo ? '<i class="fa-solid fa-video"></i>' : '<i class="fa-solid fa-phone-volume"></i>',
+        true
+    );
 }
 
 function createPeerConnection(withVideo) {
@@ -323,19 +356,24 @@ function createPeerConnection(withVideo) {
     };
 
     pc.ontrack = (event) => {
-        const [incomingStream] = event.streams;
+        const incomingStream = (event.streams && event.streams[0]) || new MediaStream([event.track]);
         if (!incomingStream) return;
 
-        if (remoteVideo && withVideo) {
+        if (remoteVideo && (withVideo || event.track.kind === 'video')) {
             remoteVideo.srcObject = incomingStream;
+            remoteVideo.style.display = 'block';
+            remoteVideo.play().catch(() => {});
+            hideCallPlaceholder();
         }
         remoteAudioEl.srcObject = incomingStream;
         remoteAudioEl.play().catch(() => {});
 
-        placeholderTitle.textContent = withVideo
-            ? `Live Video Call with ${activePatientName.textContent}`
-            : `Live Phone Call with ${activePatientName.textContent}`;
-        placeholderSub.textContent = 'Connected directly via WebRTC.';
+        if (placeholderTitle && placeholderTitle.style.display !== 'none') {
+            placeholderTitle.textContent = withVideo
+                ? `Live Video Call with ${activePatientName.textContent}`
+                : `Live Phone Call with ${activePatientName.textContent}`;
+            placeholderSub.textContent = 'Connected directly via WebRTC.';
+        }
     };
 
     pc.onconnectionstatechange = () => {
@@ -360,7 +398,6 @@ async function flushPendingCandidates() {
     }
 }
 
-// Step 1 (Outgoing): Doctor clicks Video Call / Phone Call -> waits for patient to accept
 async function startCall(withVideo) {
     if (!currentPatientId) {
         alert('ကျေးဇူးပြု၍ Approved ဖြစ်ပြီးသား လူနာတစ်ဦးကို အရင်ရွေးချယ်ပါ။');
@@ -373,12 +410,12 @@ async function startCall(withVideo) {
     pendingCallVideo = withVideo;
 
     btnEndCall.disabled = false;
-    placeholderIcon.className = 'placeholder-icon ringing';
-    placeholderIcon.innerHTML = withVideo
-        ? '<i class="fa-solid fa-video"></i>'
-        : '<i class="fa-solid fa-phone-volume"></i>';
-    placeholderTitle.textContent = `Calling ${activePatientName.textContent}...`;
-    placeholderSub.textContent = 'Waiting for patient to accept the call...';
+    showCallPlaceholder(
+        `Calling ${activePatientName.textContent}...`,
+        'Waiting for patient to accept the call...',
+        withVideo ? '<i class="fa-solid fa-video"></i>' : '<i class="fa-solid fa-phone-volume"></i>',
+        true
+    );
 
     socket.emit('call-request', {
         roomId: activeRoomId,
@@ -387,7 +424,6 @@ async function startCall(withVideo) {
     });
 }
 
-// Step 2 (Outgoing): Patient accepted -> Doctor acquires media & sends WebRTC offer
 async function sendOfferAfterAccept(withVideo) {
     try {
         localStream = await navigator.mediaDevices.getUserMedia({
@@ -417,7 +453,6 @@ async function sendOfferAfterAccept(withVideo) {
     }
 }
 
-// Step 1 (Incoming): Patient calls Doctor -> show Accept / Decline prompt
 socket.on('call-request', ({ withVideo, callerName }) => {
     pendingCallVideo = Boolean(withVideo);
     const callType = pendingCallVideo ? 'Video Call' : 'Phone Call';
@@ -471,20 +506,22 @@ socket.on('call-declined', () => {
 
 socket.on('webrtc-offer', async ({ offer, withVideo }) => {
     if (!offer) return;
-    if (!peerConnection) {
-        const useVideo = Boolean(withVideo);
-        if (!localStream) {
-            try {
-                localStream = await navigator.mediaDevices.getUserMedia({
-                    video: useVideo,
-                    audio: true
-                });
-                setupDoctorMediaUI(useVideo, 'Call Connected', 'Connecting stream...');
-                startTimer();
-            } catch (e) {
-                return;
-            }
+    const useVideo = typeof withVideo === 'boolean' ? withVideo : pendingCallVideo;
+
+    if (!localStream) {
+        try {
+            localStream = await navigator.mediaDevices.getUserMedia({
+                video: useVideo,
+                audio: true
+            });
+            setupDoctorMediaUI(useVideo, 'Call Connected', 'Connecting stream...');
+            startTimer();
+        } catch (e) {
+            return;
         }
+    }
+
+    if (!peerConnection) {
         createPeerConnection(useVideo);
     }
 
@@ -549,7 +586,10 @@ function endCall(notifyPeer = true) {
     }
 
     localVideo.srcObject = null;
-    if (remoteVideo) remoteVideo.srcObject = null;
+    if (remoteVideo) {
+        remoteVideo.srcObject = null;
+        remoteVideo.style.display = '';
+    }
     remoteAudioEl.srcObject = null;
     pipBox.classList.remove('visible');
 
@@ -559,10 +599,12 @@ function endCall(notifyPeer = true) {
     btnToggleMic.classList.remove('muted-state');
     btnToggleCam.classList.remove('muted-state');
 
-    placeholderIcon.className = 'placeholder-icon';
-    placeholderIcon.innerHTML = '<i class="fa-solid fa-user-injured"></i>';
-    placeholderTitle.textContent = 'Waiting to Start Call';
-    placeholderSub.textContent = 'Click "Video Call" or "Phone Call" below to connect directly with the patient';
+    showCallPlaceholder(
+        'Waiting to Start Call',
+        'Click "Video Call" or "Phone Call" below to connect directly with the patient',
+        '<i class="fa-solid fa-user-injured"></i>',
+        false
+    );
 
     stopTimer();
 }

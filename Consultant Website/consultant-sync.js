@@ -2,10 +2,7 @@
 const ConsultantSync = (() => {
     const STORAGE_KEY = 'consultant_doctor_state_v1';
     const CHANNEL_NAME = 'consultant_doctor_channel_v1';
-    const SIGNALING_URL =
-    window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
-        ? 'http://localhost:3001'
-        : 'https://consultant-dr.vercel.app';
+    const SIGNALING_URL = window.location.origin;
 
     const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(CHANNEL_NAME) : null;
     const socket = typeof io !== 'undefined' ? io(SIGNALING_URL, { autoConnect: true }) : null;
@@ -13,7 +10,7 @@ const ConsultantSync = (() => {
 
     function notifySubscribers() {
         const latest = loadState();
-        listeners.forEach(cb => cb(latest));
+        listeners.forEach((cb) => cb(latest));
     }
 
     function getDefaultState() {
@@ -25,7 +22,7 @@ const ConsultantSync = (() => {
                     name: 'Su Myat Aung',
                     phone: '09 420 987 654',
                     submittedAt: '19 Nov 2026, 10:20 AM',
-                    paymentStatus: 'approved', // 'none' | 'pending' | 'approved' | 'rejected'
+                    paymentStatus: 'approved',
                     screenshotDataUrl: ''
                 }
             },
@@ -43,7 +40,7 @@ const ConsultantSync = (() => {
             const raw = localStorage.getItem(STORAGE_KEY);
             if (!raw) {
                 const initial = getDefaultState();
-                saveState(initial, false, false);
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
                 return initial;
             }
             const parsed = JSON.parse(raw);
@@ -72,11 +69,11 @@ const ConsultantSync = (() => {
         Object.entries(incomingState.chats || {}).forEach(([patientId, incomingMsgs]) => {
             const existingMsgs = mergedChats[patientId] || [];
             const seenKeys = new Set(
-                existingMsgs.map(m => m.id || `${m.sender}|${m.text}|${m.time}`)
+                existingMsgs.map((m) => m.id || `${m.sender}|${m.text}|${m.time}`)
             );
 
             const combined = [...existingMsgs];
-            (incomingMsgs || []).forEach(m => {
+            (incomingMsgs || []).forEach((m) => {
                 const key = m.id || `${m.sender}|${m.text}|${m.time}`;
                 if (!seenKeys.has(key)) {
                     seenKeys.add(key);
@@ -87,10 +84,34 @@ const ConsultantSync = (() => {
         });
 
         return {
-            currentPatientId: baseState.currentPatientId || incomingState.currentPatientId || 'p_demo_1',
+            currentPatientId: incomingState.currentPatientId || baseState.currentPatientId || 'p_demo_1',
             patients: mergedPatients,
             chats: mergedChats
         };
+    }
+
+    function applyRemoteState(remoteState) {
+        if (!remoteState || typeof remoteState !== 'object') return;
+        const local = loadState();
+        const merged = mergeStates(local, remoteState);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+        notifySubscribers();
+    }
+
+    function persistToServerHttp(state) {
+        if (typeof fetch === 'undefined') return;
+        fetch(`${SIGNALING_URL}/api/state`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ state })
+        })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                if (data && data.state) {
+                    applyRemoteState(data.state);
+                }
+            })
+            .catch(() => {});
     }
 
     function saveState(state, notify = true, emitRemote = true) {
@@ -100,14 +121,28 @@ const ConsultantSync = (() => {
             channel.postMessage({ type: 'STATE_UPDATED', state });
         }
 
-        if (emitRemote && socket && socket.connected) {
-            const roomId = state.currentPatientId ? `consult_room_${state.currentPatientId}` : null;
-            socket.emit('sync-state', { roomId, state });
+        if (emitRemote) {
+            persistToServerHttp(state);
+            if (socket && socket.connected) {
+                socket.emit('sync-state', state);
+            }
         }
 
         if (notify) {
             notifySubscribers();
         }
+    }
+
+    function fetchServerStateOnStart() {
+        if (typeof fetch === 'undefined') return;
+        fetch(`${SIGNALING_URL}/api/state`)
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                if (data && data.state) {
+                    applyRemoteState(data.state);
+                }
+            })
+            .catch(() => {});
     }
 
     function formatTimeNow() {
@@ -124,12 +159,11 @@ const ConsultantSync = (() => {
         });
     }
 
-    // Step 1: Register or update current patient
     function registerPatient(name, phone) {
         const state = loadState();
         const safePhone = phone.trim();
         const existingId = Object.keys(state.patients).find(
-            id => state.patients[id].phone.replace(/\s+/g, '') === safePhone.replace(/\s+/g, '')
+            (id) => state.patients[id].phone.replace(/\s+/g, '') === safePhone.replace(/\s+/g, '')
         );
 
         const patientId = existingId || `p_${Date.now()}`;
@@ -139,9 +173,9 @@ const ConsultantSync = (() => {
             id: patientId,
             name: name.trim(),
             phone: safePhone,
-            submittedAt: prev?.submittedAt || formatDateTimeNow(),
-            paymentStatus: prev?.paymentStatus === 'approved' ? 'approved' : 'none',
-            screenshotDataUrl: prev?.screenshotDataUrl || ''
+            submittedAt: (prev && prev.submittedAt) || formatDateTimeNow(),
+            paymentStatus: (prev && prev.paymentStatus === 'approved') ? 'approved' : 'none',
+            screenshotDataUrl: (prev && prev.screenshotDataUrl) || ''
         };
 
         if (!state.chats[patientId]) {
@@ -161,12 +195,16 @@ const ConsultantSync = (() => {
 
     function getCurrentPatient() {
         const state = loadState();
-        const sessionInfo = JSON.parse(sessionStorage.getItem('consultant_patient_info') || 'null');
-        const id = sessionInfo?.id || state.currentPatientId;
+        let sessionInfo = null;
+        try {
+            sessionInfo = JSON.parse(sessionStorage.getItem('consultant_patient_info') || 'null');
+        } catch (err) {
+            sessionInfo = null;
+        }
+        const id = (sessionInfo && sessionInfo.id) || state.currentPatientId;
         return state.patients[id] || null;
     }
 
-    // Step 2: Patient submits KPay screenshot -> status becomes 'pending'
     function submitPaymentScreenshot(patientId, screenshotDataUrl) {
         const state = loadState();
         if (!state.patients[patientId]) return null;
@@ -179,7 +217,6 @@ const ConsultantSync = (() => {
         return state.patients[patientId];
     }
 
-    // Admin action: 'approved' | 'rejected'
     function setPaymentStatus(patientId, status) {
         const state = loadState();
         if (!state.patients[patientId]) return null;
@@ -188,7 +225,7 @@ const ConsultantSync = (() => {
 
         if (status === 'approved') {
             if (!state.chats[patientId]) state.chats[patientId] = [];
-            const hasWelcome = state.chats[patientId].some(m => m.systemWelcome);
+            const hasWelcome = state.chats[patientId].some((m) => m.systemWelcome);
             if (!hasWelcome) {
                 state.chats[patientId].push({
                     id: `msg_welcome_${patientId}`,
@@ -204,7 +241,6 @@ const ConsultantSync = (() => {
         return state.patients[patientId];
     }
 
-    // Chat send ('patient' | 'doctor')
     function sendChatMessage(patientId, sender, text) {
         const clean = text.trim();
         if (!clean || !patientId) return null;
@@ -270,18 +306,17 @@ const ConsultantSync = (() => {
                     roomId: `consult_room_${current.currentPatientId}`,
                     role: 'sync-client'
                 });
-                socket.emit('sync-state', {
-                    roomId: `consult_room_${current.currentPatientId}`,
-                    state: current
-                });
             }
+            fetchServerStateOnStart();
         });
 
-        socket.on('sync-state', ({ state: remoteState }) => {
-            if (!remoteState) return;
-            const local = loadState();
-            const merged = mergeStates(local, remoteState);
-            saveState(merged, true, false);
+        socket.on('state-updated', (remoteState) => {
+            applyRemoteState(remoteState);
+        });
+
+        socket.on('sync-state', (payload) => {
+            const remoteState = payload && payload.state ? payload.state : payload;
+            applyRemoteState(remoteState);
         });
 
         socket.on('chat-message', ({ patientId, message }) => {
@@ -290,14 +325,17 @@ const ConsultantSync = (() => {
             if (!local.chats[patientId]) local.chats[patientId] = [];
             const key = message.id || `${message.sender}|${message.text}|${message.time}`;
             const exists = local.chats[patientId].some(
-                m => (m.id || `${m.sender}|${m.text}|${m.time}`) === key
+                (m) => (m.id || `${m.sender}|${m.text}|${m.time}`) === key
             );
             if (!exists) {
                 local.chats[patientId].push(message);
-                saveState(local, true, false);
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(local));
+                notifySubscribers();
             }
         });
     }
+
+    fetchServerStateOnStart();
 
     return {
         loadState,

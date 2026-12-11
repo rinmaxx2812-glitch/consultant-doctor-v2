@@ -6,9 +6,7 @@
     <title>Admin Login | Consultant Doctor</title>
     <link rel="shortcut icon" href="./logo copy.png" type="image/x-icon">
     <link rel="stylesheet" href="login.css">
-    <!-- Google Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <!-- Font Awesome Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
 </head>
 <body>
@@ -16,31 +14,27 @@
     <div class="login-page">
         <div class="bg-dots"></div>
 
-        <!-- Back to Home Link -->
-        <a href="page_index.html" class="back-home">
+        <a href="index.html" class="back-home">
             <i class="fa-solid fa-arrow-left"></i> Back to Home
         </a>
 
-        <!-- Login Card -->
         <div class="login-card">
-            <!-- Brand Header -->
             <div class="login-header">
                 <div class="medical-logo"></div>
                 <h1>Consultant <strong>Doctor</strong></h1>
                 <p class="subtitle">Admin Portal • Doctor & System Access</p>
             </div>
 
-            <!-- Login Form -->
             <form id="adminLoginForm" class="login-form">
                 <div class="form-group">
                     <label for="username">Admin Username</label>
                     <div class="input-wrapper">
                         <i class="fa-solid fa-user-doctor"></i>
-                        <input 
-                            type="text" 
-                            id="username" 
-                            name="username" 
-                            placeholder="Enter doctor username" 
+                        <input
+                            type="text"
+                            id="username"
+                            name="username"
+                            placeholder="Enter doctor username"
                             autocomplete="username"
                             required
                         >
@@ -53,11 +47,11 @@
                     </div>
                     <div class="input-wrapper">
                         <i class="fa-solid fa-lock"></i>
-                        <input 
-                            type="password" 
-                            id="password" 
-                            name="password" 
-                            placeholder="Enter password" 
+                        <input
+                            type="password"
+                            id="password"
+                            name="password"
+                            placeholder="Enter password"
                             autocomplete="current-password"
                             required
                         >
@@ -75,7 +69,6 @@
                     <span class="portal-tag"><i class="fa-solid fa-shield-halved"></i> Protected</span>
                 </div>
 
-                <!-- Error / Status Message Box -->
                 <div id="loginMessage" class="alert-message" role="alert"></div>
 
                 <button type="submit" class="btn-submit">
@@ -84,7 +77,6 @@
                 </button>
             </form>
 
-            <!-- Footer Note -->
             <div class="login-footer">
                 <p>Authorized medical personnel only</p>
             </div>
@@ -105,22 +97,38 @@
 
         const loginForm = document.getElementById('adminLoginForm');
         const loginMessage = document.getElementById('loginMessage');
+        const submitBtn = loginForm.querySelector('.btn-submit');
 
-        loginForm.addEventListener('submit', (e) => {
+        loginForm.addEventListener('submit', async (e) => {
             e.preventDefault();
             const username = document.getElementById('username').value.trim();
             const password = document.getElementById('password').value;
 
-            if (username === 'DrLaYaung' && password === '482048') {
-                sessionStorage.setItem('consultant_admin_auth', 'true');
-                loginMessage.className = 'alert-message success';
-                loginMessage.innerHTML = '<i class="fa-solid fa-circle-check"></i> Login successful! Redirecting to dashboard...';
-                setTimeout(() => {
-                    window.location.href = 'admin.html';
-                }, 400);
-            } else {
+            submitBtn.disabled = true;
+            try {
+                const res = await fetch('/api/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password })
+                });
+                const data = await res.json();
+
+                if (res.ok && data.ok) {
+                    sessionStorage.setItem('consultant_admin_auth', 'true');
+                    loginMessage.className = 'alert-message success';
+                    loginMessage.innerHTML = '<i class="fa-solid fa-circle-check"></i> Login successful! Redirecting to dashboard...';
+                    setTimeout(() => {
+                        window.location.href = 'admin.html';
+                    }, 400);
+                } else {
+                    loginMessage.className = 'alert-message error';
+                    loginMessage.innerHTML = `<i class="fa-solid fa-circle-exclamation"></i> ${data.error || 'Invalid username or password.'}`;
+                    submitBtn.disabled = false;
+                }
+            } catch (err) {
                 loginMessage.className = 'alert-message error';
-                loginMessage.innerHTML = '<i class="fa-solid fa-circle-exclamation"></i> Invalid username or password.';
+                loginMessage.innerHTML = '<i class="fa-solid fa-circle-exclamation"></i> Server connection failed.';
+                submitBtn.disabled = false;
             }
         });
     </script>
